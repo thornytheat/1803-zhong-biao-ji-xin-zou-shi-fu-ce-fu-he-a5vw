@@ -1,0 +1,14 @@
+watch_TITLE = '钟表机芯走时复测覆核'
+watch_ROLE = '钟表装配质检员'
+watch_DOCUMENT = '机芯走时检验单'
+watch_OUTCOME = '走时复测差'
+watch_UNIT = '秒/日'
+watch_ACTION = '安排恒温复测'
+watch_HOLD = '锁定撞摆机芯'
+watch_BASE_CAPACITY = 180
+watch_CAPACITY_LABEL = '恒温台可用分钟'
+watch_AREA_NAMES = ('冠位台', '面上台', '面下台')
+watch_BRIEF = '走时基准按姿态复测，先挂起可能撞摆和欠上弦的机芯。'
+watch_FIELDS = (('amplitude', '摆幅偏差', '2', '24'), ('beat_error', '偏摆刻度', '1', '10'), ('reserve_hours', '剩余发条小时', '8', '52'), ('tilt', '姿态夹角', '0', '40'))
+watch_ALGORITHM = 'huber'
+watch_CLASSIFICATION = False
