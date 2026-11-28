@@ -12,7 +12,10 @@ docker compose exec -T app pytest -q
 ```sh
 docker compose exec -T app python -m beatfolio.cli evidence
 docker compose exec -T app python -m beatfolio.cli compare --capacity 0
+docker compose exec -T app python -m beatfolio.cli edition gate --seal-key seal-latest
 docker compose down
 ```
+
+换版闸门封存对照回测：任一版本训练过的机芯不参加对照，迟到实测不改封存；按工位结合实测覆盖与 MAE 裁决能否换版，切换中断时保留旧版，预测只用完整生效的版本。
 
 [使用手册](docs/OPERATIONS.md) · [字段和算法](docs/SPEC.md) · [模块和陷阱](docs/DEPTH.md)

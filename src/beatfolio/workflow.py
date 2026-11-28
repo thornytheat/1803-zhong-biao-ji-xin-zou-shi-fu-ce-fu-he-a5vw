@@ -12,6 +12,11 @@ from .bench_replay.service import watch_calibrate, watch_evaluate, watch_benchma
 from .jewel_variation.service import watch_watch, watch_conditional_population, watch_isolate_mix, watch_paired_historical_reasons, watch_observable_shift_alerts
 from .chronometer_queue.service import watch_build_plan, watch_judge, watch_affected, watch_reserve_sensitivity, watch_availability_impact
 from .atelier_signoff.service import watch_fingerprint
+from .edition_gate.contracts import watch_Edition
+from .edition_gate.service import (
+    watch_seal_backtest, watch_verify_seal, watch_gate_rollout,
+    watch_active_edition, watch_route_forecast,
+)
 
 watch_DATA = Path(__file__).resolve().parents[2]/'sample_data'
 watch_DEFAULT_INPUT = watch_DATA/'beatfolio-business-export.csv'
@@ -39,6 +44,9 @@ class Session:
         self.calibration = watch_calibrate(watch_paired(self.model,cal_rows),watch_CLASSIFICATION)
         baseline = watch_benchmark([row.target for row in watch_training if not row.censored],watch_CLASSIFICATION)
         self.validation = watch_evaluate(watch_paired(self.model,audit_rows),self.calibration,baseline,watch_CLASSIFICATION)
+        self.editions = self._build_editions(watch_training, cal_rows)
+        self.incumbent_edition = next(item for item in self.editions if item.role == 'incumbent')
+        self.candidate_edition = next(item for item in self.editions if item.role == 'candidate')
         self.shift = watch_watch(watch_training,tuple(self.live_signals.values()),self.geometry)
         self.candidates = tuple(watch_judge(ticket,self.live_signals[ticket.reference],self.calibration,
                                       watch_support_check(self.live_signals[ticket.reference],self.geometry,
@@ -46,6 +54,37 @@ class Session:
                                 for ticket in self.replay.live)
         self.data_key = watch_fingerprint({'payload':self.source.digest,'window':raw_clock,
                                      'estimator':self.model.describe(),'policy':'beatfolio-1'})
+
+    def _build_editions(self, training, cal_rows):
+        incumbent = watch_Edition(
+            'rate-huber-baseline', 'incumbent', self.model, self.calibration,
+            frozenset(row.reference for row in training))
+        recent = tuple(row for row in cal_rows if not row.censored)
+        recent_model = watch_fit(recent)
+        recent_calibration = watch_calibrate(watch_paired(recent_model, recent), watch_CLASSIFICATION)
+        candidate = watch_Edition(
+            'rate-huber-recent', 'candidate', recent_model, recent_calibration,
+            frozenset(row.reference for row in recent))
+        return (incumbent, candidate)
+
+    def seal_edition_backtest(self, seal_key, at=None):
+        cutoff = self.clock.scored if at is None else at
+        return watch_seal_backtest(self.source.rows, cutoff, self.candidate_edition,
+                                   self.incumbent_edition, seal_key)
+
+    def edition_gate(self, seal, min_coverage=6, tolerance=0.0):
+        return watch_gate_rollout(seal, min_coverage, tolerance)
+
+    def verify_edition_seal(self, seal):
+        return watch_verify_seal(seal, self.source.rows, self.candidate_edition, self.incumbent_edition)
+
+    def edition_forecast(self, reference, rollouts):
+        source = self.by_reference[reference]
+        return watch_route_forecast(rollouts, source.area, self.live_signals[reference],
+                                    self.editions, self.incumbent_edition.name)
+
+    def active_edition_for(self, area, rollouts):
+        return watch_active_edition(rollouts, area, self.incumbent_edition.name)
 
     def evidence(self):
         return {'source': {'delivered':self.source.delivery_count,'accepted':len(self.source.rows),

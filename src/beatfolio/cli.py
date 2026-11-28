@@ -21,6 +21,12 @@ def watch_main(arguments=None):
             watch_task.add_argument('destination',type=Path)
     watch_detail = watch_actions.add_parser('record')
     watch_detail.add_argument('reference')
+    watch_edition = watch_actions.add_parser('edition')
+    watch_edition.add_argument('mode', choices=('seal', 'gate', 'verify', 'forecast'))
+    watch_edition.add_argument('--seal-key', default='seal-latest')
+    watch_edition.add_argument('--min-coverage', type=int, default=6)
+    watch_edition.add_argument('--tolerance', type=float, default=0.0)
+    watch_edition.add_argument('--reference')
     watch_config = watch_command.parse_args(arguments)
     try:
         session = Session(watch_config.source,watch_config.clock)
@@ -34,6 +40,19 @@ def watch_main(arguments=None):
             report=session.document(watch_config.capacity,watch_config.unavailable)
         elif watch_config.command=='compare':
             report=session.difference(watch_config.capacity,watch_config.unavailable)
+        elif watch_config.command=='edition':
+            seal=session.seal_edition_backtest(watch_config.seal_key)
+            if watch_config.mode=='seal':
+                report=seal.public()
+            elif watch_config.mode=='gate':
+                verdicts, summary = session.edition_gate(seal, watch_config.min_coverage, watch_config.tolerance)
+                report={'summary':summary,'verdicts':[verdict.public() for verdict in verdicts]}
+            elif watch_config.mode=='verify':
+                report=session.verify_edition_seal(seal)
+            else:
+                if not watch_config.reference:
+                    raise ValueError('forecast 模式需要 --reference')
+                report=session.edition_forecast(watch_config.reference, {})
         else:
             key,plan,_=session.preview(watch_config.capacity,watch_config.unavailable)
             watch_export=watch_export_plan(plan,key)

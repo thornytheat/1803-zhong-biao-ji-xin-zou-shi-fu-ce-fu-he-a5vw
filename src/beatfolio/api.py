@@ -12,6 +12,8 @@ from .workflow import Session,watch_DEFAULT_INPUT,watch_DEFAULT_CLOCK
 from .profile import watch_TITLE,watch_ROLE,watch_DOCUMENT,watch_OUTCOME,watch_UNIT,watch_ACTION,watch_HOLD,watch_BASE_CAPACITY,watch_CAPACITY_LABEL,watch_AREA_NAMES,watch_BRIEF
 from .atelier_signoff.service import watch_ReceiptStore, watch_export_plan, watch_verify_receipt_chain, watch_signed_batch_totals, watch_signed_review_queue
 from .atelier_signoff.contracts import watch_ReplayConflict, watch_StalePlan
+from .edition_gate.store import watch_EditionStore, watch_EditionStateError, watch_EditionConflict
+from datetime import datetime
 
 app = FastAPI(title=watch_TITLE,description=watch_BRIEF,version='1.0.0')
 watch_WEB = Path(__file__).with_name('web')
@@ -26,6 +28,17 @@ class watch_Issue(watch_Scenario):
     key: str = Field(min_length=4,max_length=96)
     operator: str = Field(min_length=1,max_length=64)
     expected_revision: int = Field(ge=0)
+
+class watch_SealRequest(BaseModel):
+    seal_key: str = Field(min_length=4,max_length=96)
+    cutoff: str | None = None
+    min_coverage: int = Field(default=6, strict=True, ge=1, le=200)
+    tolerance: float = Field(default=0.0, ge=0.0)
+
+class watch_RolloutRequest(BaseModel):
+    area: str
+    action: str
+    seal_key: str = Field(min_length=4,max_length=96)
 
 @lru_cache(maxsize=3)
 def watch_from_disk(source,clock,source_mtime,clock_mtime):
@@ -45,6 +58,12 @@ def watch_storage():
     watch_destination = Path(os.environ.get('DECISION_LOG','state/receipts.db'))
     watch_destination.parent.mkdir(parents=True,exist_ok=True)
     return watch_ReceiptStore(watch_destination)
+
+
+def watch_edition_storage():
+    watch_destination = Path(os.environ.get('EDITION_LOG','state/editions.db'))
+    watch_destination.parent.mkdir(parents=True,exist_ok=True)
+    return watch_EditionStore(watch_destination)
 
 
 def watch_preview(session,scenario):
@@ -145,3 +164,71 @@ def watch_signed_revision(revision:int):
     if watch_result is None:
         raise HTTPException(status_code=404,detail='签发版本不存在')
     return watch_result.public()
+
+
+@app.get('/api/editions')
+def watch_editions():
+    session = current()
+    return {'incumbent': session.incumbent_edition.describe(),
+            'candidate': session.candidate_edition.describe(),
+            'rollouts': [item.public() for item in watch_edition_storage().all_rollouts().values()],
+            'states': watch_edition_storage().states_overview()}
+
+
+@app.post('/api/editions/seal')
+def watch_seal_edition(request:watch_SealRequest):
+    session = current()
+    try:
+        cutoff = session.clock.scored if request.cutoff is None else datetime.fromisoformat(request.cutoff)
+        seal = session.seal_edition_backtest(request.seal_key, cutoff)
+        verdicts, summary = session.edition_gate(seal, request.min_coverage, request.tolerance)
+        created = watch_edition_storage().save_seal(seal)
+    except ValueError as watch_error:
+        raise HTTPException(status_code=422, detail=str(watch_error)) from watch_error
+    except watch_EditionConflict as watch_error:
+        raise HTTPException(status_code=409, detail=str(watch_error)) from watch_error
+    return {'seal': seal.public(), 'verdicts': [verdict.public() for verdict in verdicts],
+            'summary': summary, 'stored': created}
+
+
+@app.get('/api/editions/seal/{seal_key}/verify')
+def watch_verify_edition(seal_key:str):
+    session = current()
+    stored = watch_edition_storage().seal_record(seal_key)
+    if stored is None:
+        raise HTTPException(status_code=404, detail='封存回测不存在')
+    seal = session.seal_edition_backtest(seal_key, datetime.fromisoformat(stored['cutoff']))
+    if seal.fingerprint != stored['fingerprint']:
+        raise HTTPException(status_code=409, detail='封存指纹与当前重放不一致')
+    return session.verify_edition_seal(seal)
+
+
+@app.post('/api/editions/rollout')
+def watch_edition_rollout(request:watch_RolloutRequest):
+    session = current()
+    if request.area not in watch_AREA_NAMES:
+        raise HTTPException(status_code=422, detail='工位不存在')
+    stored = watch_edition_storage().seal_record(request.seal_key)
+    if stored is None:
+        raise HTTPException(status_code=404, detail='封存回测不存在')
+    store = watch_edition_storage()
+    try:
+        rollout = store.act(request.area, request.action, request.seal_key,
+                            session.candidate_edition.name, session.incumbent_edition.name)
+    except watch_EditionStateError as watch_error:
+        raise HTTPException(status_code=409, detail=str(watch_error)) from watch_error
+    except watch_EditionConflict as watch_error:
+        raise HTTPException(status_code=409, detail=str(watch_error)) from watch_error
+    except ValueError as watch_error:
+        raise HTTPException(status_code=422, detail=str(watch_error)) from watch_error
+    return rollout.public()
+
+
+@app.get('/api/editions/forecast/{reference}')
+def watch_edition_forecast(reference:str):
+    session = current()
+    try:
+        result = session.edition_forecast(reference, watch_edition_storage().all_rollouts())
+    except KeyError as watch_error:
+        raise HTTPException(status_code=404, detail='本批没有该单据') from watch_error
+    return {'reference': reference, **result}

@@ -28,6 +28,11 @@
       <p id="chart-text" class="plot-caption"></p>
       <details id="model"><summary>训练、校准与漂移</summary><div id="model-contents"></div></details>
     </section>
+    <section class="panel" id="edition"><div class="paneltop"><h2>换版闸门</h2><span id="edition-stamp">封存对照回测</span></div>
+      <div class="queue-tools"><button type="button" id="edition-seal">封存回测并裁决</button>
+        <output id="edition-feedback" aria-live="polite"></output></div>
+      <div id="edition-contents"><p>封存后逐工位比较候选版与旧版，训练机芯不参加对照。</p></div>
+    </section>
     <section class="panel" id="queue"><div class="paneltop"><h2>复测工作单</h2><span id="row-count"></span></div>
       <div class="queue-tools"><label for="area">分区<select id="area"><option value="">全部</option></select></label>
       <label for="state">处置状态<select id="state"><option value="">全部</option><option value="manual">人工复核</option>

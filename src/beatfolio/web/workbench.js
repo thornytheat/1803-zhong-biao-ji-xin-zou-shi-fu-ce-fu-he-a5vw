@@ -149,6 +149,36 @@ $('sign-form').addEventListener('submit',async event=>{
   finally{$('confirm').disabled=false;}
 });
 new ResizeObserver(charts).observe($('chart'));
+
+const editionStateLabels = {retained:'保留旧版',switching:'切换中',active:'候选生效',interrupted:'中断保留旧版'};
+async function renderEditions() {
+  try {
+    const overview = await request('/api/editions');
+    const lines = overview.rollouts.map(item =>
+      `${item.area}：${editionStateLabels[item.state] || item.state}（生效 ${item.effective_edition}）`);
+    if (lines.length) $('edition-feedback').textContent = lines.join(' · ');
+  } catch (error) { $('edition-feedback').textContent = error.message; }
+}
+$('edition-seal').addEventListener('click', async () => {
+  const button = $('edition-seal');
+  button.disabled = true;
+  try {
+    const sealKey = `seal-${new Date().toISOString().slice(0,10)}`;
+    const result = await post('/api/editions/seal', {seal_key: sealKey, min_coverage: 6});
+    const rows = result.verdicts.map(verdict => [
+      verdict.area, verdict.decision === 'SWITCH' ? '可换版' : '保留旧版',
+      verdict.coverage, formatted(verdict.metric.delta),
+      verdict.reasons.map(code => reasonLabels[code] || code).join(' · ') || '覆盖达标且候选不劣于旧版']);
+    $('edition-contents').replaceChildren(
+      node('p', `封存 ${result.seal.seal_key} · 面板 ${result.summary.panel_size} 笔 · 总体误差差 ${formatted(result.summary.overall_delta)}`),
+      table(['工位','裁决','实测覆盖','候选-旧版 MAE','依据'], rows));
+    $('edition-stamp').textContent = result.seal.fingerprint.slice(0, 12);
+    $('edition-feedback').textContent = `可换版 ${result.summary.switch_areas.length} 个工位，保留 ${result.summary.retain_areas.length} 个。`;
+    await renderEditions();
+  } catch (error) { $('edition-feedback').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+renderEditions();
 try{
   const result=await Promise.all([request('/api/catalog'),request('/api/plan')]);
   catalog=result[0];revision=result[1].revision;
